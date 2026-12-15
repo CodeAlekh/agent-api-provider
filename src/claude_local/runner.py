@@ -1,0 +1,76 @@
+"""Run `claude -p` in isolation and return its parsed JSON output."""
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from claude_local.errors import LocalAPIError
+
+TIMEOUT_SECONDS = 300
+
+
+def build_env() -> dict[str, str]:
+    """Build the CLI's environment from scratch"""
+    token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not token or not config_dir:
+        raise LocalAPIError(500, "api_error", "Set CLAUDE_CODE_OAUTH_TOKEN and CLAUDE_CONFIG_DIR")
+    config_path = Path(config_dir).expanduser().resolve()
+    config_path.mkdir(parents=True, exist_ok=True)
+    return {
+        "PATH": os.environ["PATH"],
+        "HOME": os.environ["HOME"],
+        "CLAUDE_CONFIG_DIR": str(config_path),
+        "CLAUDE_CODE_OAUTH_TOKEN": token,
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    }
+
+
+def build_args(model: str, system: str, json_schema: dict) -> list[str]:
+    """The CLI command line: single turn which is isolated with JSON output."""
+    args = [
+        "claude", "-p",
+        "--output-format", "json",
+        "--model", model,
+        "--system-prompt", system or "",
+        "--tools", "",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--max-turns", "1",
+    ]
+    if json_schema is not None:
+        args += ["--json-schema", json.dumps(json_schema)]
+    return args
+
+
+def run_claude(prompt: str, model: str, system: str, json_schema: dict = None) -> dict:
+    """Run the CLI once in a temp dir and return its JSON output"""
+    env = build_env()
+    args = build_args(model, system, json_schema)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            proc = subprocess.run(
+                args, input=prompt, capture_output=True, text=True,
+                cwd=tmp, env=env, timeout=TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise LocalAPIError(500, "api_error", f"claude CLI timed out after {TIMEOUT_SECONDS}s")
+        except FileNotFoundError:
+            raise LocalAPIError(500, "api_error", "claude CLI not found on PATH")
+
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        detail = proc.stderr.strip()[:500]
+        raise LocalAPIError(500, "api_error", f"claude CLI returned non-JSON output (exit {proc.returncode}): {detail}")
+
+    if data.get("is_error"):
+        status = data.get("api_error_status") or 500
+        error_type = data.get("api_error_type") or "api_error"
+        raise LocalAPIError(status, error_type, data.get("result") or "claude CLI reported an error")
+    if proc.returncode != 0:
+        raise LocalAPIError(500, "api_error", f"claude CLI exited with code {proc.returncode}: {proc.stderr.strip()[:500]}")
+    return data
