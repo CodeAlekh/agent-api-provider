@@ -8,3 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+.env
+
+CLAUDE.md
+progress.md
+.claude-local-config/
