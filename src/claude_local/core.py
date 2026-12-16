@@ -5,7 +5,13 @@ import json
 from claude_local.convert import cli_to_message, messages_to_prompt, structured_output, system_to_text, validate_messages
 from claude_local.errors import bad_request
 from claude_local.runner import run_claude
-from claude_local.tools import tool_reply_schema, tool_reply_to_content, tools_system_prompt, validate_tools
+from claude_local.tools import (
+    attempted_calls_to_content,
+    tool_reply_schema,
+    tool_reply_to_content,
+    tools_system_prompt,
+    validate_tools,
+)
 
 
 def validate_body(body: dict) -> None:
@@ -67,6 +73,11 @@ def create_tool_message(body: dict, tools: list, message_prompt: str, system_pro
     system_prompt = tools_system_prompt(tools, tool_choice, system_prompt)
     if tool_choice["type"] == "none":
         return cli_to_message(run_claude(message_prompt, model, system_prompt), model)
-    cli_json_response = run_claude(message_prompt, model, system_prompt, tool_reply_schema(tools, tool_choice))
-    content = tool_reply_to_content(structured_output(cli_json_response), tool_choice)
+    schema = tool_reply_schema(tools, tool_choice)
+    cli_json_response = run_claude(message_prompt, model, system_prompt, schema, allow_tool_attempts=True)
+    reply = cli_json_response.get("structured_output")
+    if reply is not None:
+        content = tool_reply_to_content(reply, tool_choice)
+    else:
+        content = attempted_calls_to_content(cli_json_response["assistant_blocks"], tools, tool_choice)
     return cli_to_message(cli_json_response, model, content)

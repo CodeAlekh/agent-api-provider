@@ -82,6 +82,21 @@ def tool_reply_schema(tools: list, tool_choice: dict) -> dict:
     }
 
 
+def attempted_calls_to_content(blocks: list[dict], tools: list, tool_choice: dict) -> list[dict]:
+    """Claude tried to call the client's tools itself instead of using "tool_calls": use those calls."""
+    allowed = [tool_choice["name"]] if tool_choice["type"] == "tool" else [tool["name"] for tool in tools]
+    content = [{"type": "text", "text": b["text"]} for b in blocks if b.get("type") == "text" and b["text"].strip()]
+    calls = [b for b in blocks if b.get("type") == "tool_use" and b.get("name") in allowed]
+    if not calls:
+        raise LocalAPIError(500, "api_error", "The model tried to call a tool the client did not offer")
+    if tool_choice.get("disable_parallel_tool_use"):
+        calls = calls[:1]
+    for call in calls:
+        tool_input = call.get("input") if isinstance(call.get("input"), dict) else {}
+        content.append({"type": "tool_use", "id": "toolu_local_" + uuid.uuid4().hex, "name": call["name"], "input": tool_input})
+    return content
+
+
 def tool_reply_to_content(reply: dict, tool_choice: dict) -> list[dict]:
     """Turn the model's {"text", "tool_calls"} reply into API content blocks."""
     content = []

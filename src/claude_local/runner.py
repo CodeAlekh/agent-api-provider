@@ -29,10 +29,10 @@ def build_env() -> dict[str, str]:
 
 
 def build_args(model: str, system: str, json_schema: dict) -> list[str]:
-    """The CLI command line: single turn which is isolated with JSON output."""
+    """The CLI command line: single turn which is isolated, with one JSON event per line."""
     args = [
         "claude", "-p",
-        "--output-format", "json",
+        "--output-format", "stream-json", "--verbose",
         "--model", model,
         "--system-prompt", system or "",
         "--tools", "",
@@ -46,8 +46,25 @@ def build_args(model: str, system: str, json_schema: dict) -> list[str]:
     return args
 
 
-def run_claude(prompt: str, model: str, system: str, json_schema: dict = None) -> dict:
-    """Run the CLI once in a temp dir and return its JSON output"""
+def parse_events(stdout: str) -> dict:
+    """The final "result" event, plus the content blocks Claude wrote along the way as "assistant_blocks"."""
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    data = events[-1]
+    data["assistant_blocks"] = [
+        block
+        for event in events
+        if event.get("type") == "assistant"
+        for block in event["message"]["content"]
+    ]
+    return data
+
+
+def run_claude(prompt: str, model: str, system: str, json_schema: dict = None, allow_tool_attempts: bool = False) -> dict:
+    """Run the CLI once in a temp dir and return its result event.
+
+    allow_tool_attempts: if Claude tried to call a tool itself and ran out of turns,
+    return the result instead of raising, so the caller can use the attempted call.
+    """
     env = build_env()
     args = build_args(model, system, json_schema)
     with tempfile.TemporaryDirectory() as tmp:
@@ -62,11 +79,14 @@ def run_claude(prompt: str, model: str, system: str, json_schema: dict = None) -
             raise LocalAPIError(500, "api_error", "claude CLI not found on PATH")
 
     try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
+        data = parse_events(proc.stdout)
+    except (json.JSONDecodeError, IndexError, KeyError):
         detail = proc.stderr.strip()[:500]
         raise LocalAPIError(500, "api_error", f"claude CLI returned non-JSON output (exit {proc.returncode}): {detail}")
 
+    tried_a_tool = any(block.get("type") == "tool_use" for block in data["assistant_blocks"])
+    if allow_tool_attempts and data.get("subtype") == "error_max_turns" and tried_a_tool:
+        return data
     if data.get("is_error"):
         status = data.get("api_error_status") or 500
         error_type = data.get("api_error_type") or "api_error"
