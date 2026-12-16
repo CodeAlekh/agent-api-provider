@@ -9,3 +9,8 @@ class LocalAPIError(Exception):
         self.status = status
         self.type = type
         self.message = message
+
+
+def bad_request(message: str) -> LocalAPIError:
+    """A 400 invalid_request_error, the API's error for bad input."""
+    return LocalAPIError(400, "invalid_request_error", message)
