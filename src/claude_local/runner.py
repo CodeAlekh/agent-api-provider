@@ -70,7 +70,8 @@ def run_claude(prompt: str, model: str, system: str, json_schema: dict = None) -
     if data.get("is_error"):
         status = data.get("api_error_status") or 500
         error_type = data.get("api_error_type") or "api_error"
-        raise LocalAPIError(status, error_type, data.get("result") or "claude CLI reported an error")
+        detail = f"{data.get('subtype')}: {'; '.join(data.get('errors') or [])}"
+        raise LocalAPIError(status, error_type, data.get("result") or f"claude CLI reported an error ({detail})")
     if proc.returncode != 0:
         raise LocalAPIError(500, "api_error", f"claude CLI exited with code {proc.returncode}: {proc.stderr.strip()[:500]}")
     return data

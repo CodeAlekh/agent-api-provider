@@ -7,10 +7,12 @@ authors = [
     { name = "alekh", email = "alekh737@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi[standard]>=0.168.1",
+]
 
 [project.scripts]
-claude-local = "claude_local:main"
+claude-local = "claude_local.server:main"
 
 [build-system]
 requires = ["uv_build>=0.11.19,<0.12.0"]
